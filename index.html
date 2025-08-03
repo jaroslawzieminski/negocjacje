@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <title>Negocjacje: najniższa cena (anonimowo)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: system-ui,-apple-system,BlinkMacSystemFont,sans-serif; max-width:800px; margin:1em auto; padding:0 1em; }
+    h1 { margin-top:0; }
+    .card { padding:1em; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,0.1); margin-bottom:1em; }
+    .best { background: #e6ffe6; border: 2px solid #2e8b57; }
+    input, button { padding:0.5em; font-size:1rem; }
+    table { width:100%; border-collapse:collapse; margin-top:0.5em; }
+    th, td { text-align:left; padding:0.5em; border-bottom:1px solid #ddd; }
+    .highlight { font-weight:600; }
+    .small { font-size:0.85em; color:#555; }
+    .admin { background: #f9f9f9; padding:0.5em; border:1px dashed #aaa; margin-bottom:1em; }
+  </style>
+</head>
+<body>
+  <h1>Negocjacje: najniższa cena (anonimowo)</h1>
+
+  <div class="card best" id="bestOffer">
+    <div><strong>Aktualnie najniższa oferta:</strong></div>
+    <div id="bestText">Ładowanie...</div>
+  </div>
+
+  <div class="card">
+    <h2>Złóż ofertę</h2>
+    <div>
+      <label>Twój kod: <input type="text" id="code" placeholder="np. A1B2" /></label>
+    </div>
+    <div>
+      <label>Cena: <input type="number" id="price" placeholder="np. 123.45" step="0.01" /></label>
+    </div>
+    <div style="margin-top:0.5em;">
+      <button id="submitBtn">Wyślij ofertę</button>
+      <span id="status" class="small"></span>
+    </div>
+    <div class="small">Kod identyfikuje cię anonimowo; jeśli wyślesz ponownie, nadpisze twoją poprzednią ofertę. Tylko ty wiesz, który kod to która firma.</div>
+  </div>
+
+  <div class="card">
+    <h2>Wszystkie oferty</h2>
+    <div class="small">Aktualizuje się w czasie rzeczywistym.</div>
+    <table>
+      <thead>
+        <tr><th>Kod</th><th>Cena</th><th>Czas</th></tr>
+      </thead>
+      <tbody id="offersList">
+        <tr><td colspan="3">Ładowanie...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card admin">
+    <h3>Panel administracyjny (tylko dla Ciebie)</h3>
+    <div class="small">
+      Tu możesz wpisać lokalnie mapowanie kod → firma (nie jest przechowywane na serwerze). Przykład: <code>A1B2: Firma X</code>
+    </div>
+    <textarea id="mapping" rows="4" style="width:100%;" placeholder="A1B2: Firma X&#10;X9Q7: Firma Y"></textarea>
+    <div class="small">Kopiuj/wklej to do notatnika, żeby wiedzieć kto odpowiada za dany kod.</div>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/9.30.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.30.0/firebase-database-compat.js"></script>
+  <script>
+    // Firebase config z twojego projektu
+    const firebaseConfig = {
+      apiKey: "AIzaSyCzYwNBXAVwTt5K1m4fsae14TxXVq94C_A",
+      authDomain: "negocjacje-ceny.firebaseapp.com",
+      databaseURL: "https://negocjacje-ceny-default-rtdb.firebaseio.com",
+      projectId: "negocjacje-ceny",
+      storageBucket: "negocjacje-ceny.firebasestorage.app",
+      messagingSenderId: "824716418383",
+      appId: "1:824716418383:web:1dbc531cbd157c94fc393a",
+      measurementId: "G-74MTCTN3E7"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const offersRef = db.ref("offers");
+
+    const codeInput = document.getElementById("code");
+    const priceInput = document.getElementById("price");
+    const submitBtn = document.getElementById("submitBtn");
+    const statusSpan = document.getElementById("status");
+    const offersList = document.getElementById("offersList");
+    const bestText = document.getElementById("bestText");
+
+    submitBtn.addEventListener("click", () => {
+      const code = codeInput.value.trim();
+      const price = parseFloat(priceInput.value);
+      if (!code || isNaN(price)) {
+        statusSpan.textContent = "Uzupełnij kod i cenę poprawnie.";
+        return;
+      }
+      const cleanCode = code.toUpperCase();
+      submitBtn.disabled = true;
+      statusSpan.textContent = "Wysyłanie...";
+      const now = new Date().toISOString();
+      const data = {
+        code: cleanCode,
+        price: Math.round(price * 100) / 100,
+        ts: now
+      };
+      offersRef.child(cleanCode).set(data, err => {
+        if (err) {
+          statusSpan.textContent = "Błąd zapisu.";
+        } else {
+          statusSpan.textContent = "OK: zapisano " + now.slice(11,19);
+        }
+        submitBtn.disabled = false;
+      });
+    });
+
+    offersRef.on("value", snapshot => {
+      const obj = snapshot.val() || {};
+      const list = Object.entries(obj).map(([key, v]) => ({ key, ...v }));
+      list.sort((a,b)=> a.price - b.price);
+      if (list.length === 0) {
+        bestText.textContent = "Brak ofert.";
+      } else {
+        const best = list[0];
+        bestText.innerHTML =
+          `<span class="highlight">${best.code}</span> — <strong>${best.price.toFixed(2)}</strong>`;
+      }
+      if (list.length === 0) {
+        offersList.innerHTML = `<tr><td colspan="3">Brak ofert.</td></tr>`;
+      } else {
+        offersList.innerHTML = "";
+        for (const o of list) {
+          const tr = document.createElement("tr");
+          if (list[0].key === o.key) tr.classList.add("best");
+          const time = new Date(o.ts).toLocaleTimeString("pl-PL", { hour12:false });
+          tr.innerHTML = `
+            <td>${o.code}</td>
+            <td>${o.price.toFixed(2)}</td>
+            <td>${time}</td>
+          `;
+          offersList.appendChild(tr);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
