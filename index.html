@@ -2,23 +2,26 @@
 <html lang="pl">
 <head>
   <meta charset="utf-8" />
-  <title>Negocjacje: najniższa cena (anonimowo)</title>
+  <title>Negocjacje: najniższa cena (admin login)</title>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <style>
-    body { font-family: system-ui,-apple-system,BlinkMacSystemFont,sans-serif; max-width:800px; margin:1em auto; padding:0 1em; }
+    body { font-family: system-ui,-apple-system,BlinkMacSystemFont,sans-serif; max-width:900px; margin:1em auto; padding:0 1em; }
     h1 { margin-top:0; }
-    .card { padding:1em; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,0.1); margin-bottom:1em; }
+    .card { padding:1em; border-radius:8px; box-shadow:0 2px 12px rgba(0,0,0,0.08); margin-bottom:1em; }
     .best { background: #e6ffe6; border: 2px solid #2e8b57; }
     input, button { padding:0.5em; font-size:1rem; }
     table { width:100%; border-collapse:collapse; margin-top:0.5em; }
     th, td { text-align:left; padding:0.5em; border-bottom:1px solid #ddd; }
     .highlight { font-weight:600; }
     .small { font-size:0.85em; color:#555; }
-    .admin { background: #f9f9f9; padding:0.5em; border:1px dashed #aaa; margin-bottom:1em; }
+    #adminSection { display:none; }
+    #loginBox { max-width:400px; margin-bottom:1em; }
+    .error { color:#b00; }
+    .inline { display:inline-block; }
   </style>
 </head>
 <body>
-  <h1>Negocjacje: najniższa cena (anonimowo)</h1>
+  <h1>Negocjacje: najniższa cena</h1>
 
   <div class="card best" id="bestOffer">
     <div><strong>Aktualnie najniższa oferta:</strong></div>
@@ -37,7 +40,7 @@
       <button id="submitBtn">Wyślij ofertę</button>
       <span id="status" class="small"></span>
     </div>
-    <div class="small">Kod identyfikuje cię anonimowo; jeśli wyślesz ponownie, nadpisze twoją poprzednią ofertę. Tylko ty wiesz, który kod to która firma.</div>
+    <div class="small">Kod identyfikuje cię anonimowo; jeśli wyślesz ponownie, nadpisze twoją poprzednią ofertę.</div>
   </div>
 
   <div class="card">
@@ -53,19 +56,43 @@
     </table>
   </div>
 
-  <div class="card admin">
-    <h3>Panel administracyjny (tylko dla Ciebie)</h3>
-    <div class="small">
-      Tu możesz wpisać lokalnie mapowanie kod → firma (nie jest przechowywane na serwerze). Przykład: <code>A1B2: Firma X</code>
+  <!-- Login/admin -->
+  <div class="card" id="loginBox">
+    <h3>Logowanie administratora</h3>
+    <div class="small">Tylko uprawniony email zobaczy panel administracyjny.</div>
+    <div>
+      <label>Email: <input type="email" id="adminEmail" placeholder="twój@firma.pl" /></label>
     </div>
-    <textarea id="mapping" rows="4" style="width:100%;" placeholder="A1B2: Firma X&#10;X9Q7: Firma Y"></textarea>
-    <div class="small">Kopiuj/wklej to do notatnika, żeby wiedzieć kto odpowiada za dany kod.</div>
+    <div>
+      <label>Hasło: <input type="password" id="adminPassword" placeholder="••••••••" /></label>
+    </div>
+    <div style="margin-top:0.5em;">
+      <button id="loginBtn">Zaloguj</button>
+      <button id="logoutBtn" style="display:none;">Wyloguj</button>
+      <span id="loginStatus" class="small"></span>
+    </div>
+    <div class="small error" id="loginError"></div>
+  </div>
+
+  <div class="card" id="adminSection">
+    <h2>Panel administracyjny</h2>
+    <div class="small">Tylko zalogowany administrator widzi to. Mapowanie kod → firma NIE jest przechowywane na serwerze.</div>
+    <div>
+      <label>Twój lokalny notatnik (np.):</label>
+      <textarea id="mapping" rows="5" style="width:100%;" placeholder="A1B2: Firma Alfa&#10;X9Q7: Firma Beta"></textarea>
+    </div>
+    <div style="margin-top:0.5em;">
+      <button id="copyMapping">Kopiuj do schowka</button>
+      <span class="small" id="copyNote"></span>
+    </div>
   </div>
 
   <script src="https://www.gstatic.com/firebasejs/9.30.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.30.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.30.0/firebase-database-compat.js"></script>
+
   <script>
-    // Firebase config z twojego projektu
+    // === KONFIGURACJA FIREBASE ===
     const firebaseConfig = {
       apiKey: "AIzaSyCzYwNBXAVwTt5K1m4fsae14TxXVq94C_A",
       authDomain: "negocjacje-ceny.firebaseapp.com",
@@ -76,11 +103,15 @@
       appId: "1:824716418383:web:1dbc531cbd157c94fc393a",
       measurementId: "G-74MTCTN3E7"
     };
-
     firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
     const db = firebase.database();
     const offersRef = db.ref("offers");
 
+    // Zdefiniuj tylko jeden admin email, który może widzieć panel:
+    const ALLOWED_ADMIN_EMAIL = "twoj@firma.pl"; // <-- zamień na swój email używany przy logowaniu
+
+    // --------- ofertowanie ----------
     const codeInput = document.getElementById("code");
     const priceInput = document.getElementById("price");
     const submitBtn = document.getElementById("submitBtn");
@@ -141,6 +172,74 @@
           offersList.appendChild(tr);
         }
       }
+    });
+
+    // --------- auth admin ----------
+    const loginBtn = document.getElementById("loginBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const adminEmailInput = document.getElementById("adminEmail");
+    const adminPasswordInput = document.getElementById("adminPassword");
+    const loginStatus = document.getElementById("loginStatus");
+    const loginError = document.getElementById("loginError");
+    const adminSection = document.getElementById("adminSection");
+    const loginBox = document.getElementById("loginBox");
+
+    function showAdminUI(user) {
+      if (user && user.email === ALLOWED_ADMIN_EMAIL) {
+        adminSection.style.display = "block";
+        logoutBtn.style.display = "inline-block";
+        loginBtn.style.display = "none";
+        loginStatus.textContent = "Zalogowany jako " + user.email;
+        loginError.textContent = "";
+      } else {
+        adminSection.style.display = "none";
+      }
+    }
+
+    auth.onAuthStateChanged(user => {
+      if (user) {
+        showAdminUI(user);
+      } else {
+        adminSection.style.display = "none";
+        logoutBtn.style.display = "none";
+        loginBtn.style.display = "inline-block";
+        loginStatus.textContent = "niezalogowany";
+      }
+    });
+
+    loginBtn.addEventListener("click", () => {
+      const email = adminEmailInput.value.trim();
+      const pass = adminPasswordInput.value;
+      loginError.textContent = "";
+      if (!email || !pass) {
+        loginError.textContent = "Podaj email i hasło.";
+        return;
+      }
+      auth.signInWithEmailAndPassword(email, pass)
+        .then(res => {
+          if (res.user.email !== ALLOWED_ADMIN_EMAIL) {
+            loginError.textContent = "Nieautoryzowany email.";
+            auth.signOut();
+          } else {
+            showAdminUI(res.user);
+          }
+        })
+        .catch(e => {
+          loginError.textContent = e.message;
+        });
+    });
+
+    logoutBtn.addEventListener("click", () => {
+      auth.signOut();
+    });
+
+    // kopiowanie mapowania
+    document.getElementById("copyMapping").addEventListener("click", () => {
+      const m = document.getElementById("mapping").value;
+      navigator.clipboard.writeText(m).then(() => {
+        document.getElementById("copyNote").textContent = "Skopiowano."; 
+        setTimeout(()=>{ document.getElementById("copyNote").textContent=""; }, 2000);
+      });
     });
   </script>
 </body>
